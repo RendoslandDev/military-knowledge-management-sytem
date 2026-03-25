@@ -1,0 +1,380 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ─────────────────────────────────────────────────────────────────
+
+enum UserRole {
+  INSTRUCTOR
+  TRAINEE
+  ADMIN
+  KNOWLEDGE_MANAGER
+  SME
+  FIELD_PERSONNEL
+  IT_DEVELOPER
+  COMMANDER
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  PENDING
+  SUSPENDED
+}
+
+enum ClearanceLevel {
+  UNCLASSIFIED
+  RESTRICTED
+  CONFIDENTIAL
+  SECRET
+}
+
+enum DocStatus {
+  DRAFT
+  REVIEW
+  PUBLISHED
+  ARCHIVED
+}
+
+enum DocCategory {
+  TACTICS
+  COMBAT
+  STRATEGY
+  TRAINING
+  LOGISTICS
+  INTELLIGENCE
+  MEDICAL
+  LEADERSHIP
+  SAFETY
+}
+
+enum Classification {
+  UNCLASSIFIED
+  RESTRICTED
+  CONFIDENTIAL
+  SECRET
+}
+
+enum CourseStatus {
+  ACTIVE
+  DRAFT
+  ARCHIVED
+  SUSPENDED
+}
+
+enum EnrollmentStatus {
+  ENROLLED
+  IN_PROGRESS
+  COMPLETED
+  DROPPED
+}
+
+enum AssessmentType {
+  QUIZ
+  EXAM
+  SIMULATION
+  PRACTICAL
+}
+
+enum FieldReportStatus {
+  SUBMITTED
+  REVIEW
+  PUBLISHED
+  ARCHIVED
+}
+
+enum FieldReportPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum NotificationType {
+  SUCCESS
+  ERROR
+  WARNING
+  INFO
+}
+
+enum AuditAction {
+  CREATE
+  READ
+  UPDATE
+  DELETE
+  LOGIN
+  LOGOUT
+  PUBLISH
+  APPROVE
+  REJECT
+  ENROLL
+  SUBMIT
+  DOWNLOAD
+}
+
+// ─── Models ────────────────────────────────────────────────────────────────
+
+model User {
+  id              String         @id @default(cuid())
+  serviceNumber   String         @unique
+  name            String
+  rank            String
+  unit            String
+  email           String         @unique
+  passwordHash    String
+  role            UserRole       @default(TRAINEE)
+  status          UserStatus     @default(PENDING)
+  clearanceLevel  ClearanceLevel @default(UNCLASSIFIED)
+  avatarUrl       String?
+  lastActiveAt    DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  // Relations
+  authoredDocuments    Document[]         @relation("DocumentAuthor")
+  reviewedDocuments    Document[]         @relation("DocumentReviewer")
+  enrollments          Enrollment[]
+  grades               Grade[]
+  fieldReports         FieldReport[]
+  notifications        Notification[]
+  auditLogs            AuditLog[]
+  refreshTokens        RefreshToken[]
+  assessmentSubmissions AssessmentSubmission[]
+  instructedCourses    Course[]           @relation("CourseInstructor")
+
+  @@map("users")
+}
+
+model Document {
+  id             String         @id @default(cuid())
+  docId          String         @unique  // e.g. FM-001
+  title          String
+  category       DocCategory
+  classification Classification @default(UNCLASSIFIED)
+  status         DocStatus      @default(DRAFT)
+  version        String         @default("1.0")
+  summary        String         @db.Text
+  body           String         @db.Text
+  keywords       String[]
+  views          Int            @default(0)
+  downloads      Int            @default(0)
+  authorId       String
+  reviewerId     String?
+  publishedAt    DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  // Relations
+  author         User           @relation("DocumentAuthor", fields: [authorId], references: [id])
+  reviewer       User?          @relation("DocumentReviewer", fields: [reviewerId], references: [id])
+  attachments    Attachment[]
+  auditLogs      AuditLog[]     @relation("DocumentAuditLogs")
+
+  @@index([category])
+  @@index([status])
+  @@index([authorId])
+  @@map("documents")
+}
+
+model Attachment {
+  id         String   @id @default(cuid())
+  documentId String
+  fileName   String
+  fileSize   Int
+  mimeType   String
+  url        String
+  createdAt  DateTime @default(now())
+
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@map("attachments")
+}
+
+model Course {
+  id           String       @id @default(cuid())
+  courseId     String       @unique  // e.g. CRS-001
+  title        String
+  description  String       @db.Text
+  category     DocCategory
+  status       CourseStatus @default(DRAFT)
+  duration     String       // e.g. "40h"
+  instructorId String
+  nextSession  DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  // Relations
+  instructor   User         @relation("CourseInstructor", fields: [instructorId], references: [id])
+  modules      CourseModule[]
+  enrollments  Enrollment[]
+
+  @@index([status])
+  @@index([instructorId])
+  @@map("courses")
+}
+
+model CourseModule {
+  id         String   @id @default(cuid())
+  courseId   String
+  title      String
+  duration   String
+  order      Int
+  content    String?  @db.Text
+  createdAt  DateTime @default(now())
+
+  course     Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  assessments Assessment[]
+
+  @@index([courseId])
+  @@map("course_modules")
+}
+
+model Enrollment {
+  id          String           @id @default(cuid())
+  userId      String
+  courseId    String
+  status      EnrollmentStatus @default(ENROLLED)
+  progress    Int              @default(0)  // 0-100
+  enrolledAt  DateTime         @default(now())
+  completedAt DateTime?
+
+  user        User             @relation(fields: [userId], references: [id])
+  course      Course           @relation(fields: [courseId], references: [id])
+
+  @@unique([userId, courseId])
+  @@index([userId])
+  @@index([courseId])
+  @@map("enrollments")
+}
+
+model Assessment {
+  id          String         @id @default(cuid())
+  moduleId    String
+  title       String
+  type        AssessmentType @default(QUIZ)
+  passMark    Int            @default(70)
+  timeLimit   Int?           // minutes
+  questions   Json           // Array of question objects
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  module      CourseModule   @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  submissions AssessmentSubmission[]
+
+  @@index([moduleId])
+  @@map("assessments")
+}
+
+model AssessmentSubmission {
+  id           String     @id @default(cuid())
+  assessmentId String
+  userId       String
+  answers      Json       // User's answers
+  score        Int        // 0-100
+  passed       Boolean
+  submittedAt  DateTime   @default(now())
+
+  assessment   Assessment @relation(fields: [assessmentId], references: [id])
+  user         User       @relation(fields: [userId], references: [id])
+  grade        Grade?
+
+  @@unique([assessmentId, userId])
+  @@index([userId])
+  @@map("assessment_submissions")
+}
+
+model Grade {
+  id           String               @id @default(cuid())
+  submissionId String               @unique
+  graderId     String
+  score        Int
+  feedback     String?              @db.Text
+  gradedAt     DateTime             @default(now())
+
+  submission   AssessmentSubmission @relation(fields: [submissionId], references: [id])
+  grader       User                 @relation(fields: [graderId], references: [id])
+
+  @@map("grades")
+}
+
+model FieldReport {
+  id               String              @id @default(cuid())
+  reportId         String              @unique  // e.g. FR-001
+  title            String
+  unit             String
+  operationDate    DateTime
+  location         String
+  category         DocCategory
+  classification   Classification      @default(UNCLASSIFIED)
+  priority         FieldReportPriority @default(NORMAL)
+  status           FieldReportStatus   @default(SUBMITTED)
+  summary          String              @db.Text
+  lessonsLearned   String?             @db.Text
+  recommendations  String?             @db.Text
+  authorId         String
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  author           User                @relation(fields: [authorId], references: [id])
+
+  @@index([status])
+  @@index([authorId])
+  @@map("field_reports")
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  message   String
+  read      Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id         String      @id @default(cuid())
+  userId     String
+  action     AuditAction
+  entity     String      // e.g. "Document", "User"
+  entityId   String?
+  documentId String?
+  metadata   Json?       // Additional context
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime    @default(now())
+
+  user       User        @relation(fields: [userId], references: [id])
+  document   Document?   @relation("DocumentAuditLogs", fields: [documentId], references: [id])
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}

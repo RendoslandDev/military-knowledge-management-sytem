@@ -1,0 +1,56 @@
+version: '3.9'
+
+services:
+  # ── PostgreSQL ────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB:       milkms_db
+      POSTGRES_USER:     milkms
+      POSTGRES_PASSWORD: milkms_secret
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U milkms -d milkms_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ── Backend API ───────────────────────────────────────────────────────────
+  api:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL:          "postgresql://milkms:milkms_secret@postgres:5432/milkms_db?schema=public"
+      PORT:                  "3001"
+      NODE_ENV:              "production"
+      JWT_SECRET:            "change-me-in-production-must-be-32-chars-minimum"
+      JWT_REFRESH_SECRET:    "change-refresh-secret-in-production-32-chars-min"
+      JWT_EXPIRES_IN:        "15m"
+      JWT_REFRESH_EXPIRES_IN:"7d"
+      CORS_ORIGIN:           "http://localhost:5173"
+      BCRYPT_ROUNDS:         "12"
+    ports:
+      - "3001:3001"
+
+  # ── Frontend ──────────────────────────────────────────────────────────────
+  web:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "5173:80"
+
+volumes:
+  pgdata:
